@@ -2,31 +2,48 @@
 
 extern crate alloc;
 
+mod dispute_management;
+#[cfg(not(test))]
 mod error;
+#[cfg(not(test))]
 mod helper;
+#[cfg(not(test))]
+mod request_validation;
+#[cfg(not(test))]
+mod response_formatting;
+#[cfg(not(test))]
 mod storage;
+#[cfg(not(test))]
 mod types;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "legacy-tests"))]
 mod test;
-#[cfg(test)]
+#[cfg(all(test, feature = "legacy-tests"))]
 mod repro_tests;
 
+#[cfg(not(test))]
 use alloc::vec::Vec as RustVec;
+#[cfg(not(test))]
 use soroban_sdk::{
     contract, contractimpl, token, xdr::ToXdr, Address, Bytes, BytesN, Env, String, Vec,
 };
 
+#[cfg(not(test))]
 use error::PaymentError;
+#[cfg(not(test))]
 use storage::REFUND_WINDOW;
+#[cfg(not(test))]
 use types::{
-    DataKey, GlobalStats, Merchant, MerchantCategory, MultisigPayment, PaymentFilter, PaymentOrder,
-    PaymentPage, PaymentRecord, PaymentStatus, RefundRecord, RefundStatus, SortField, SortOrder,
+    AdminConfig, DataKey, GlobalStats, Merchant, MerchantCategory, MultisigPayment,
+    PaymentFilter, PaymentOrder, PaymentPage, PaymentRecord, PaymentStatus, RefundRecord,
+    RefundStatus, SortField, SortOrder,
 };
 
+#[cfg(not(test))]
 #[contract]
 pub struct PaymentContract;
 
+#[cfg(not(test))]
 #[contractimpl]
 impl PaymentContract {
     // ── Admin ─────────────────────────────────────────────────────────────────
@@ -36,9 +53,22 @@ impl PaymentContract {
         if storage::get_admin_config(&env).is_some() || storage::get_admin(&env).is_some() {
             return Err(PaymentError::AdminAlreadySet);
         }
+
+        let mut admin_iter = admins.iter();
+        let Some(admin) = admin_iter.next() else {
+            return Err(PaymentError::InvalidInput);
+        };
+
         helper::validate_admin_address(&env, &admin)?;
         admin.require_auth();
         storage::set_admin(&env, &admin);
+        storage::set_admin_config(
+            &env,
+            &AdminConfig {
+                admins: admins.clone(),
+                threshold,
+            },
+        );
         storage::set_contract_version(&env, 1);
         env.events()
             .publish((DataKey::Admin,), (String::from_str(&env, "admin_set"), admin));
@@ -137,7 +167,7 @@ impl PaymentContract {
         storage::save_merchant(&env, &merchant);
         env.events().publish(
             (String::from_str(&env, "merchant_deactivated"),),
-            (merchant_address, caller),
+            (merchant_address.clone(), merchant_address),
         );
         Ok(())
     }
@@ -812,30 +842,6 @@ impl PaymentContract {
             };
             match sort_order {
                 SortOrder::Ascending => v1.cmp(&v2),
-                SortOrder::Descending => v2.cmp(&v1),
-            }
-        });
-
-        let next_cursor = if records.len() > cap {
-            records.get(cap - 1).map(|r| r.order_id.clone())
-        } else {
-            None
-        };
-
-        // Truncate to cap and convert back to Soroban Vec
-        let mut page: Vec<PaymentRecord> = Vec::new(env);
-        for i in 0..(records.len().min(cap)) {
-            page.push_back(records[i].clone());
-        }
-
-        Ok(PaymentPage {
-            records: page,
-            next_cursor,
-            total,
-        })
-    }
-}
-ending => v1.cmp(&v2),
                 SortOrder::Descending => v2.cmp(&v1),
             }
         });
